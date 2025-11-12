@@ -1,0 +1,101 @@
+\documentclass[a4paper, 12pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{graphicx}
+
+\usepackage[alf]{abntex2cite}
+
+\title{Acesso Direto à Memória (DMA)}
+\author{
+    Enzo Miguel Militz \\
+    Joloano K. Pereira \\
+    Pablo Morais de Oliveira \\
+    William Marrion Costa da Trindade
+}
+
+
+\date{
+    Universidade Federal de Santa Maria - UFSM \\ % <-- Adicione aqui
+    DPADP0335 - Organização e Arquitetura de Computadores \\[2ex]
+    12 de Novembro de 2025
+}
+
+
+\begin{document}
+
+\maketitle
+\section{Introdução}
+
+    \par Em um sistema de computação, a CPU (Unidade Central de Processamento) é responsável por executar programas, mas também, historicamente, por gerenciar as operações de Entrada e Saída (E/S). Os métodos mais simples para isso são a E/S programada e a E/S controlada por interrupção. Elas, no entanto, apresentam desvantagens que podem limitar o desempenho do sistema, porque exigem uma intervenção ativa do processador para transferir os dados.
+
+    \par Por exemplo, na E/S controlada por interrupção, embora a CPU não precise ficar "esperando ocupada" (busy waiting), ela ainda precisa tratar uma interrupção para cada caractere ou palavra transferida, um processo que consome muitos ciclos de processamento. O problema disso é que, quando grandes volumes de dados precisam ser movimentados, por exemplo ao ler um bloco grande de um disco rígido, esses métodos se tornam um gargalo. A melhor alternativa para obter o máximo de rendimento da CPU durante operações de E/S é o método conhecido como Acesso Direto à Memória, ou DMA (do inglês Direct Memory Access) \cite{stallings}. 
+    
+    \par A técnica DMA consiste na realização da transferência de dados diretamente entre um dispositivo (através de sua interface) e a memória principal, sem a intervenção do processador durante a transferência em si \cite{monteiro}.
+
+\section{DMAC}
+    \par Para que o DMA seja possível, é necessário um componente de hardware adicional no sistema: o controlador de DMA (DMAC). Esse controlador é, essencialmente, um processador substituto ou um "mestre" de barramento secundário (bus master), cuja única finalidade é gerenciar as transferências de E/S. O DMAC é um dispositivo complexo que possui seus próprios registradores internos para gerenciar a operação \cite{tanenbaum}.
+
+    \par Para iniciar uma operação de DMA, a CPU delega a tarefa programando o DMAC. A CPU fornece ao controlador de DMA um conjunto de informações essenciais:
+        \begin{enumerate}
+            \item A operação a ser realizada (leitura da memória ou escrita na memória).
+            \item O endereço do dispositivo de E/S envolvido.
+            \item O endereço inicial na memória principal de onde os dados serão lidos ou para onde serão escritos.
+            \item A quantidade (contagem) de palavras ou bytes a serem transferidos.
+        \end{enumerate}
+    \cite{stallings, monteiro}
+
+\section{O Processo de Transferência e o Roubo de Ciclo}
+    \par Uma vez que a CPU tenha programado o DMAC com essas informações, ela fica livre para continuar executando outras instruções e processando outros programas. O controlador de DMA, então, assume a responsabilidade total pela transferência. Para mover dados entre a memória e o dispositivo de E/S, o DMAC precisa utilizar o barramento do sistema (barramento de dados, de endereço e de controle). Como o processador principal também precisa do barramento, o DMAC deve forçar a CPU a suspender sua operação temporariamente \cite{tanenbaum}.
+
+    \par Esse processo é comumente conhecido como roubo de ciclo (cycle stealing). O DMAC solicita o uso do barramento; a CPU termina seu ciclo de barramento atual, concede o barramento ao DMAC e fica ociosa. O DMAC então "rouba" um ciclo de barramento para transferir uma palavra de dados. A cada transferência, o DMAC incrementa seu registrador de endereço e decrementa seu registrador de contagem. Esse processo é repetido, palavra por palavra, até que o contador chegue a zero, indicando que o bloco de dados inteiro foi transferido \cite{stallings}.
+
+    \par Quando a contagem chega a zero, a transferência está completa. O controlador de DMA, então, para de solicitar o barramento e envia um sinal de interrupção ao processador. Essa interrupção sinaliza à CPU que a tarefa de E/S foi concluída. Dessa forma, o processador só é ativamente envolvido no início da operação (para programar o DMAC) e no final (para tratar a interrupção de término), ficando totalmente livre durante a transferência de dados em si \cite{tanenbaum, stallings}.
+
+\section{O Controlador Intel 8237A}
+    \par Para ilustrar de forma concreta como um DMAC opera e implementa o "roubo de ciclo", a literatura demonstra como exemplo o Intel 8237A. Este foi um chip muito utilizado em sistemas baseados nos processadores Intel, servindo como um "mestre" de barramento secundário para gerenciar as transferências de E/S \cite{stallings}.
+
+    \subsection{O Handshake e os Sinais de "Acknowledge"}
+        \par O 8237A implementa o roubo de ciclo através de um protocolo de handshaking (confirmação) muito bem definido com a CPU e com os dispositivos periféricos. Esse processo baseia-se no conceito de DMA Acknowledge (confirmação de DMA), o qual envolve uma sequência estruturada de etapas de requisição e confirmação:
+
+        \begin{enumerate}
+
+            \item Requisição do Periférico: Um dispositivo de E/S (como um disco) ativa o sinal DREQ (Requisição de DMA) para pedir serviço ao 8237A.
+
+            \item Requisição do Barramento à CPU: O 8237A, então, pede o controle dos barramentos à CPU ativando o sinal HOLD (Espera).
+
+            \item Confirmação (Acknowledge) da CPU: A CPU termina seu ciclo atual e responde ativando o sinal HLDA (Hold Acknowledge). Este é o primeiro "acknowledge", significando: "Entendido". O barramento é seu."
+
+            \item Confirmação (Acknowledge) ao Periférico: Agora mestre do barramento, o 8237A ativa o sinal DACK (DMA Acknowledge) para o periférico. Este é o segundo "acknowledge", significando: "Entendido". Estou no controle. Prepare-se para transferir."
+            
+            \item A Transferência: Com HLDA e DACK ativos, o 8237A "rouba o ciclo" e transfere uma palavra de dados entre a memória e o periférico.
+
+            \item Término: O processo se repete até o contador zerar. O 8237A então desativa o HOLD, devolvendo o controle à CPU.
+
+        \end{enumerate}
+
+    \subsection{Principais Características do 8237A}
+
+        \par O 8237A é programável pela CPU. Suas características notáveis incluem:
+
+        \begin{itemize}
+
+            \item Quatro Canais Independentes: Pode gerenciar transferências para até quatro dispositivos de E/S diferentes (Canais 0-3).
+
+            \item Registradores Programáveis: Cada canal possui seus próprios registradores de Endereço de Memória e de Contagem de Palavras, que a CPU deve carregar antes da operação.
+
+            \item Registradores de Comando e Modo: A CPU os utiliza para definir a operação (leitura ou escrita) e o modo de transferência (bloco único, bloco total, etc.).
+
+        \end{itemize}
+        
+
+        \cite{stallings}
+\section{Vantagens e Configurações do DMA}
+    \par A principal vantagem do DMA é o ganho de eficiência do sistema. Embora o processador fique um pouco mais lento, pois precisa pausar suas atividades durante os "roubos de ciclo", essa perda é mínima quando comparada ao ganho obtido por não ter que gerenciar ativamente a transferência de cada byte ou tratar milhares de interrupções. O DMA é, portanto, a técnica mais eficiente para mover grandes volumes de dados.
+
+    \par Existem diversas formas de configurar a arquitetura de DMA em um sistema. Na configuração mais simples (como a usada pelo 8237A), todos os módulos (CPU, Memória, DMAC e módulos de E/S) compartilham o mesmo barramento de sistema. Em projetos mais eficientes, a função de DMA pode ser integrada ao módulo de E/S, ou os módulos de E/S podem ser conectados ao DMAC através de um barramento de E/S dedicado. Nesses casos, o barramento principal do sistema é usado pelo DMAC apenas para acessar a memória, reduzindo o congestionamento \cite{stallings}.
+
+\bibliographystyle{abntex2-alf}
+\bibliography{referencias}
+
+\end{document}
